@@ -1,0 +1,143 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>TZCO AI Agent — Live Voice, Video & Screen Share</title>
+  <style>
+    body { font-family: 'Segoe UI', sans-serif; background: #0d1117; color: #e6edf3; margin: 0; padding: 20px; display: flex; flex-direction: column; align-items: center; }
+    h1 { color: #58a6ff; margin-bottom: 5px; }
+    .subtitle { color: #8b949e; margin-bottom: 20px; }
+    .controls { display: flex; gap: 12px; flex-wrap: wrap; justify-content: center; margin-bottom: 20px; }
+    button { padding: 12px 18px; border: none; border-radius: 8px; font-weight: 600; cursor: pointer; font-size: 14px; transition: 0.2s; }
+    .btn-screen { background: #238636; color: white; }
+    .btn-cam { background: #1f6feb; color: white; }
+    .btn-voice { background: #8957e5; color: white; }
+    .btn-stop { background: #da3633; color: white; }
+    button:hover { opacity: 0.9; transform: translateY(-1px); }
+    .preview-box { width: 100%; max-width: 820px; background: #161b22; border: 1px solid #30363d; border-radius: 12px; padding: 15px; text-align: center; }
+    video { width: 100%; max-height: 430px; border-radius: 8px; background: #000; }
+    .api-bar { margin-bottom: 15px; display: flex; gap: 8px; width: 100%; max-width: 820px; }
+    input { flex: 1; padding: 10px; border-radius: 8px; border: 1px solid #30363d; background: #161b22; color: white; }
+    #log { width: 100%; max-width: 820px; margin-top: 15px; background: #161b22; border: 1px solid #30363d; border-radius: 10px; padding: 15px; min-height: 110px; white-space: pre-wrap; line-height: 1.5; }
+  </style>
+</head>
+<body>
+  <h1>🤖 TZCO AI Agent — Live Session</h1>
+  <div class="subtitle">Real-time Screen Share, Camera Vision & Voice Assistant</div>
+
+  <div class="api-bar">
+    <input type="password" id="apiKey" placeholder="Paste your GEMINI_API_KEY here to connect live..." />
+  </div>
+
+  <div class="controls">
+    <button class="btn-screen" onclick="startScreenShare()">🖥️ Share Screen</button>
+    <button class="btn-cam" onclick="startCamera()">📷 Start Camera</button>
+    <button class="btn-voice" onclick="toggleVoiceChat()">🎙️ Speak & Ask About View</button>
+    <button class="btn-stop" onclick="stopMedia()">⏹️ Stop Stream</button>
+  </div>
+
+  <div class="preview-box">
+    <video id="preview" autoplay playsinline muted></video>
+  </div>
+
+  <div id="log">Ready. Share your screen or start camera, then click "Speak & Ask About View".</div>
+
+  <script>
+    let currentStream = null;
+    const videoEl = document.getElementById('preview');
+    const logEl = document.getElementById('log');
+
+    async function startScreenShare() {
+      stopMedia();
+      try {
+        currentStream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: false });
+        videoEl.srcObject = currentStream;
+        logEl.textContent = "🖥️ Screen sharing active. Click 'Speak & Ask About View' to talk to TZCO AI Agent.";
+      } catch (err) {
+        logEl.textContent = "Screen share cancelled: " + err.message;
+      }
+    }
+
+    async function startCamera() {
+      stopMedia();
+      try {
+        currentStream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+        videoEl.srcObject = currentStream;
+        logEl.textContent = "📷 Camera active. Click 'Speak & Ask About View' to ask questions.";
+      } catch (err) {
+        logEl.textContent = "Camera error: " + err.message;
+      }
+    }
+
+    function stopMedia() {
+      if (currentStream) {
+        currentStream.getTracks().forEach(t => t.stop());
+        currentStream = null;
+        videoEl.srcObject = null;
+      }
+    }
+
+    function captureFrameBase64() {
+      if (!videoEl.srcObject) return null;
+      const canvas = document.createElement('canvas');
+      canvas.width = videoEl.videoWidth || 1280;
+      canvas.height = videoEl.videoHeight || 720;
+      canvas.getContext('2d').drawImage(videoEl, 0, 0, canvas.width, canvas.height);
+      return canvas.toDataURL('image/jpeg', 0.8).split(',')[1];
+    }
+
+    function toggleVoiceChat() {
+      const apiKey = document.getElementById('apiKey').value.trim();
+      if (!apiKey) {
+        alert("Please paste your GEMINI_API_KEY in the top box first.");
+        return;
+      }
+
+      const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+      if (!SpeechRecognition) {
+        alert("Your browser does not support Speech Recognition. Use Google Chrome or Edge.");
+        return;
+      }
+
+      const recognition = new SpeechRecognition();
+      recognition.lang = 'en-US';
+      logEl.textContent = "🎙️ Listening... Speak your question now.";
+
+      recognition.onresult = async (event) => {
+        const spokenText = event.results[0][0].transcript;
+        logEl.textContent = `You said: "${spokenText}"\n⚡ Analyzing live view...`;
+
+        const frameB64 = captureFrameBase64();
+        const parts = [{ text: "You are TZCO AI Agent. Respond concisely and practically: " + spokenText }];
+        if (frameB64) {
+          parts.push({ inline_data: { mime_type: "image/jpeg", data: frameB64 } });
+        }
+
+        try {
+          const res = await fetch(
+            `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=${apiKey}`,
+            {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ contents: [{ parts }] })
+            }
+          );
+          const data = await res.json();
+          const reply = data?.candidates?.[0]?.content?.parts?.[0]?.text || JSON.stringify(data);
+          logEl.textContent = `You: ${spokenText}\n\n🤖 TZCO AI Agent:\n${reply}`;
+
+          window.speechSynthesis.cancel();
+          const utter = new SpeechSynthesisUtterance(reply.replace(/[*#`]/g, ''));
+          window.speechSynthesis.speak(utter);
+        } catch (err) {
+          logEl.textContent = "Error: " + err.message;
+        }
+      };
+
+      recognition.onerror = (e) => { logEl.textContent = "Voice error: " + e.error; };
+      recognition.start();
+    }
+  </script>
+</body>
+</html>
