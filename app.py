@@ -16,7 +16,7 @@ from tools_engine import (
 from agent import stream_agent_response, generate_voice_call_reply_from_audio
 
 LOGO_PATH = "tzco_logo.png"
-page_icon = LOGO_PATH if os.path.exists(LOGO_PATH) else "✨"
+page_icon = LOGO_PATH if os.path.exists(LOGO_PATH) else "🛡️"
 
 st.set_page_config(
     page_title="TZCO AI Agent Enterprise",
@@ -26,8 +26,159 @@ st.set_page_config(
 )
 
 db = TZCOMemoryDB()
-# Automatically start 24/7 Real-Time Background Watchdog
 start_background_watchdog(20)
+
+# ==========================================
+# GLOBAL CYBER-DARK THEME CSS (FIXES ALL WHITE INPUTS & BUTTONS)
+# ==========================================
+CUSTOM_CSS = """
+<style>
+    /* 1. Force Deep Cyber-Dark Background Across Entire App */
+    .stApp, [data-testid="stAppViewContainer"], [data-testid="stMain"], section.main {
+        background: radial-gradient(circle at 50% 0%, #111b33 0%, #090c14 50%, #05070b 100%) !important;
+        color: #F3F4F6 !important;
+        font-family: 'Inter', 'Segoe UI', Roboto, sans-serif !important;
+    }
+    header[data-testid="stHeader"], [data-testid="stBottom"], [data-testid="stBottomBlockContainer"] {
+        background: #090c14 !important;
+        border-top: 1px solid rgba(59, 130, 246, 0.18) !important;
+    }
+    #MainMenu, footer { visibility: hidden; }
+    .block-container { max-width: 860px; padding-top: 1.4rem; padding-bottom: 6.5rem; }
+
+    /* 2. Force All Text & Markdown to Bright Readable Colors */
+    p, li, span, label, h1, h2, h3, h4, .stMarkdown, .stCaption {
+        color: #F3F4F6 !important;
+    }
+
+    /* 3. Fix Chat Input Box (Dark Background + Crisp White Typed Text) */
+    [data-testid="stChatInput"], [data-testid="stChatInput"] > div {
+        background-color: #131926 !important;
+        border: 1.5px solid #2D3B55 !important;
+        border-radius: 16px !important;
+        box-shadow: 0 4px 20px rgba(0, 0, 0, 0.45) !important;
+    }
+    [data-testid="stChatInput"]:focus-within {
+        border-color: #3B82F6 !important;
+        box-shadow: 0 0 0 2px rgba(59, 130, 246, 0.28) !important;
+    }
+    [data-testid="stChatInput"] textarea,
+    [data-testid="stChatInputTextArea"],
+    textarea, input[type="text"], input[type="password"] {
+        background-color: #131926 !important;
+        color: #FFFFFF !important;
+        -webkit-text-fill-color: #FFFFFF !important;
+        caret-color: #60A5FA !important;
+        font-size: 0.98rem !important;
+    }
+    [data-testid="stChatInput"] textarea::placeholder,
+    input::placeholder, textarea::placeholder {
+        color: #94A3B8 !important;
+        -webkit-text-fill-color: #94A3B8 !important;
+        opacity: 1 !important;
+    }
+    [data-testid="stChatInput"] button {
+        background-color: #2563EB !important;
+        color: #FFFFFF !important;
+        border-radius: 12px !important;
+    }
+
+    /* 4. Fix All Buttons & Popovers (Dark Glass Style — No White Boxes!) */
+    div.stButton > button,
+    [data-testid="stPopover"] > button,
+    [data-testid="stFormSubmitButton"] > button {
+        background: linear-gradient(180deg, #1A2234 0%, #121826 100%) !important;
+        color: #F8FAFC !important;
+        border: 1px solid #2E3C56 !important;
+        border-radius: 12px !important;
+        font-weight: 500 !important;
+        transition: all 0.2s ease !important;
+    }
+    div.stButton > button:hover,
+    [data-testid="stPopover"] > button:hover {
+        background: linear-gradient(180deg, #24314B 0%, #192236 100%) !important;
+        border-color: #60A5FA !important;
+        color: #FFFFFF !important;
+        transform: translateY(-1px);
+    }
+    div.stButton > button[kind="primary"] {
+        background: linear-gradient(135deg, #2563EB 0%, #1D4ED8 100%) !important;
+        border: 1px solid #60A5FA !important;
+        color: #FFFFFF !important;
+    }
+
+    /* 5. Popover Dropdown Panels & Selectboxes */
+    [data-testid="stPopoverBody"], div[data-baseweb="popover"], div[data-baseweb="select"] > div {
+        background-color: #131926 !important;
+        color: #F8FAFC !important;
+        border: 1px solid #2E3C56 !important;
+        border-radius: 14px !important;
+    }
+
+    /* 6. Tabs Styling */
+    button[data-baseweb="tab"] {
+        background-color: transparent !important;
+        color: #94A3B8 !important;
+        font-weight: 600 !important;
+    }
+    button[data-baseweb="tab"][aria-selected="true"] {
+        color: #60A5FA !important;
+        border-bottom-color: #3B82F6 !important;
+    }
+
+    /* 7. Chat Message Cards */
+    [data-testid="stChatMessage"] {
+        background: rgba(19, 25, 38, 0.88) !important;
+        border: 1px solid rgba(59, 130, 246, 0.22) !important;
+        border-radius: 16px !important;
+        padding: 14px 18px !important;
+        margin-bottom: 12px !important;
+        box-shadow: 0 4px 14px rgba(0, 0, 0, 0.3) !important;
+    }
+
+    /* 8. Top Command Banner & Hero Card */
+    .tzco-banner {
+        background: linear-gradient(90deg, rgba(23,37,66,0.85) 0%, rgba(15,23,42,0.9) 100%);
+        border: 1px solid rgba(96, 165, 250, 0.3);
+        border-radius: 14px;
+        padding: 10px 16px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        margin-bottom: 10px;
+    }
+    .hero-card {
+        background: linear-gradient(180deg, rgba(23,34,58,0.65) 0%, rgba(13,18,30,0.85) 100%);
+        border: 1px solid rgba(96, 165, 250, 0.25);
+        border-radius: 20px;
+        padding: 24px 20px;
+        text-align: center;
+        margin: 12px 0 18px 0;
+    }
+    .hero-title {
+        font-size: 2.0rem;
+        font-weight: 700;
+        background: linear-gradient(90deg, #FFFFFF 0%, #93C5FD 100%);
+        -webkit-background-clip: text;
+        -webkit-text-fill-color: transparent;
+        margin-top: 8px;
+    }
+    .hero-sub {
+        font-size: 0.9rem;
+        color: #94A3B8 !important;
+        margin-top: 6px;
+    }
+    .live-call-box {
+        background: linear-gradient(180deg, rgba(29,53,99,0.85) 0%, rgba(13,18,30,0.95) 100%);
+        border: 1px solid #3B82F6;
+        border-radius: 20px;
+        padding: 20px;
+        text-align: center;
+        margin: 12px 0;
+    }
+</style>
+"""
+st.markdown(CUSTOM_CSS, unsafe_allow_html=True)
 
 # ==========================================
 # USER AUTHENTICATION LOCK SCREEN
@@ -36,21 +187,15 @@ if "authenticated" not in st.session_state:
     st.session_state.authenticated = False
 
 if not st.session_state.authenticated:
-    st.markdown("""
-        <style>
-            .stApp { background: #07080a; color: #E3E3E3; }
-            #MainMenu, footer, header { visibility: hidden; }
-        </style>
-    """, unsafe_allow_html=True)
-    _, lock_col, _ = st.columns([1, 2, 1])
+    _, lock_col, _ = st.columns([1, 2.2, 1])
     with lock_col:
-        st.markdown("<div style='height:4rem;'></div>", unsafe_allow_html=True)
+        st.markdown("<div style='height:3.5rem;'></div>", unsafe_allow_html=True)
         if os.path.exists(LOGO_PATH):
-            st.image(LOGO_PATH, width=75)
-        st.markdown("### 🔒 TZCO AI Agent Locked")
+            st.image(LOGO_PATH, width=80)
+        st.markdown("### 🔒 TZCO AI Agent Enterprise")
         st.caption("Authorized Personnel Only — Baraka Shadrack Were")
-        pwd = st.text_input("Access Password", type="password", placeholder="Enter password...")
-        if st.button("Unlock Workspace", use_container_width=True, type="primary"):
+        pwd = st.text_input("Access Password", type="password", placeholder="Enter password (e.g. Baraka@2026)...")
+        if st.button("🔓 Unlock Command Center", use_container_width=True, type="primary"):
             if guard.verify_password(pwd):
                 st.session_state.authenticated = True
                 guard.audit("Baraka", "LOGIN", "TZCO_UI", "SUCCESS")
@@ -76,67 +221,6 @@ if "last_audio_hash" not in st.session_state:
 if "call_turn" not in st.session_state:
     st.session_state.call_turn = 0
 
-# ==========================================
-# MINIMALIST GEMINI DARK THEME CSS
-# ==========================================
-st.markdown("""
-<style>
-    .stApp {
-        background: radial-gradient(circle at 50% 85%, #0e172a 0%, #07080a 55%, #000000 100%);
-        color: #E3E3E3;
-        font-family: 'Google Sans', 'Segoe UI', Roboto, sans-serif;
-    }
-    header[data-testid="stHeader"] { background: transparent; }
-    #MainMenu, footer { visibility: hidden; }
-    .block-container { max-width: 820px; padding-top: 1.6rem; padding-bottom: 6rem; }
-
-    .hero-wrap { text-align: center; margin-top: 1.8rem; margin-bottom: 1.6rem; }
-    .hero-title { font-size: 2.3rem; font-weight: 500; color: #F1F3F4; margin-top: 0.5rem; }
-    .hero-sub { font-size: 0.9rem; color: #8E9196; margin-top: 0.2rem; }
-
-    div.stButton > button[kind="secondary"] {
-        background-color: transparent !important;
-        color: #D2D5D9 !important;
-        border: 1px solid rgba(255,255,255,0.08) !important;
-        border-radius: 14px !important;
-        text-align: left !important;
-        justify-content: flex-start !important;
-        padding: 0.7rem 1.1rem !important;
-        font-size: 0.95rem !important;
-    }
-    div.stButton > button[kind="secondary"]:hover {
-        background-color: rgba(255,255,255,0.06) !important;
-        border-color: rgba(138, 180, 248, 0.35) !important;
-        color: #FFFFFF !important;
-    }
-
-    [data-testid="stChatMessage"] {
-        background-color: rgba(30, 31, 32, 0.75);
-        border-radius: 18px;
-        padding: 14px 18px;
-        margin-bottom: 12px;
-        border: 1px solid rgba(255,255,255,0.07);
-    }
-
-    [data-testid="stPopover"] > button {
-        background-color: #1E1F20 !important;
-        color: #C4C7C5 !important;
-        border: 1px solid #333537 !important;
-        border-radius: 50px !important;
-        padding: 0.35rem 0.85rem !important;
-    }
-
-    .live-call-box {
-        background: linear-gradient(180deg, rgba(24,38,68,0.85) 0%, rgba(13,17,23,0.95) 100%);
-        border: 1px solid rgba(138, 180, 248, 0.35);
-        border-radius: 24px;
-        padding: 20px;
-        text-align: center;
-        margin: 12px 0;
-    }
-</style>
-""", unsafe_allow_html=True)
-
 def speak_text_browser(text: str):
     clean_text = text.replace("`", "").replace("*", "").replace("#", "").replace("\n", " ")
     safe_json = json.dumps(clean_text[:1500])
@@ -150,23 +234,34 @@ def speak_text_browser(text: str):
     """, height=0)
 
 # ==========================================
-# TOP BAR
+# TOP COMMAND BAR
 # ==========================================
-top_l, top_c, top_r = st.columns([2.6, 2.0, 2.4])
+wd_badge = "🟢 24/7 Watchdog Active" if is_watchdog_active() else "🔴 Watchdog Off"
+top_l, top_r = st.columns([4.2, 2.4])
 with top_l:
-    wd_dot = "🟢 24/7 Watchdog" if is_watchdog_active() else "🔴 Watchdog Off"
-    st.markdown(f"<span style='color:#9AA0A6; font-size:1.0rem;'><b>TZCO</b> <span style='color:#6E7278;'>Global</span> • <span style='font-size:0.8rem;'>{wd_dot}</span></span>", unsafe_allow_html=True)
+    st.markdown(
+        f"""
+        <div class="tzco-banner">
+            <div>
+                <span style="font-size:1.15rem; font-weight:700; color:#FFFFFF;">🛡️ TZCO AI AGENT</span>
+                <span style="font-size:0.8rem; color:#60A5FA; margin-left:8px;">ENTERPRISE EDITION</span>
+            </div>
+            <span style="font-size:0.82rem; color:#34D399; font-weight:600;">{wd_badge}</span>
+        </div>
+        """,
+        unsafe_allow_html=True
+    )
 with top_r:
     b1, b2, b3 = st.columns(3)
-    if b1.button("📝", help="New Chat Session", use_container_width=True):
+    if b1.button("🗑️ Clear", help="New Chat Session", use_container_width=True):
         db.clear_messages()
         st.session_state.messages = []
         st.session_state.live_call_active = False
         st.rerun()
-    if b2.button("🔒", help="Lock TZCO Agent", use_container_width=True):
+    if b2.button("🔒 Lock", help="Lock TZCO Agent", use_container_width=True):
         st.session_state.authenticated = False
         st.rerun()
-    with b3.popover("⚙️", use_container_width=True):
+    with b3.popover("⚙️ Tools", use_container_width=True):
         st.session_state.selected_model = st.selectbox("Model", ["auto", "gemini-3.5-flash-lite", "gemini-3.8-flash"])
         st.session_state.voice_reply = st.toggle("🔊 Voice Reply", value=st.session_state.voice_reply)
         if st.button("🚀 Enable Windows Auto-Start", use_container_width=True):
@@ -188,15 +283,15 @@ with tab_chat:
     if st.session_state.live_call_active:
         st.markdown("""
             <div class="live-call-box">
-                <h3 style="margin:0; color:#F1F3F4;">🎙️ TZCO Two-Way Voice Call</h3>
-                <p style="color:#9AA0A6; font-size:0.88rem; margin-top:6px;">
-                    Tap <b>Mic</b> below, speak your question or command, and tap <b>Stop</b> — TZCO will execute and reply out loud.
+                <h3 style="margin:0; color:#FFFFFF;">🎙️ TZCO Two-Way Voice Call</h3>
+                <p style="color:#CBD5E1; font-size:0.9rem; margin-top:6px;">
+                    Tap <b>Record</b> below, speak your command, and tap <b>Stop</b> — TZCO will execute and reply out loud.
                 </p>
             </div>
         """, unsafe_allow_html=True)
         call_audio = st.audio_input("Speak to TZCO", key=f"live_mic_{st.session_state.call_turn}")
         _, c_end, _ = st.columns([1.5, 2, 1.5])
-        if c_end.button("🔴 End Call", use_container_width=True):
+        if c_end.button("🔴 End Live Call", use_container_width=True):
             st.session_state.live_call_active = False
             components.html("<script>window.speechSynthesis.cancel();</script>", height=0)
             st.rerun()
@@ -219,25 +314,28 @@ with tab_chat:
 
     quick_prompt = None
     if not st.session_state.messages and not st.session_state.live_call_active:
-        st.markdown('<div class="hero-wrap">', unsafe_allow_html=True)
+        st.markdown('<div class="hero-card">', unsafe_allow_html=True)
         if os.path.exists(LOGO_PATH):
             _, c_m, _ = st.columns([2.6, 1, 2.6])
-            c_m.image(LOGO_PATH, width=72)
-        st.markdown('<div class="hero-title">Let’s jump in, Baraka</div>', unsafe_allow_html=True)
-        st.markdown('<div class="hero-sub">24/7 Watchdog • Incident Response • Browser Forms • Global Threat Intel • VS Code</div>', unsafe_allow_html=True)
+            c_m.image(LOGO_PATH, width=76)
+        st.markdown('<div class="hero-title">Welcome back, Baraka</div>', unsafe_allow_html=True)
+        st.markdown('<div class="hero-sub">24/7 Watchdog • Incident Response • Browser Automation • Global Threat Intel • VS Code</div>', unsafe_allow_html=True)
         st.markdown('</div>', unsafe_allow_html=True)
 
-        _, mid_col, _ = st.columns([0.4, 4.2, 0.4])
-        with mid_col:
-            if st.button("📝   Fill out an online web form automatically in browser", use_container_width=True):
+        c1, c2 = st.columns(2)
+        with c1:
+            if st.button("📝 Auto-Fill Web Form in Browser", use_container_width=True):
                 quick_prompt = "Demonstrate `automate_web_form_and_browser` by opening `https://httpbin.org/forms/post`, filling customer name 'Baraka Shadrack Were', telephone '+255757755174', email 'emmanuel@baptasafaris.com', and saving a verification screenshot."
-            if st.button("🛡️   Check 24/7 Real-Time Watchdog & run full security audit", use_container_width=True):
-                quick_prompt = "Check `manage_realtime_watchdog` status and run `audit_full_system_security` on my workspace."
-            if st.button("💻   Open VS Code & write live code on screen", use_container_width=True):
+            if st.button("💻 Live Coding in VS Code", use_container_width=True):
                 quick_prompt = "Open VS Code and write a Python network health & security monitor script in `tzco_net_watch.py` so I can watch you type it."
+        with c2:
+            if st.button("🛡️ Run 24/7 Watchdog & Full Audit", use_container_width=True):
+                quick_prompt = "Check `manage_realtime_watchdog` status and run `audit_full_system_security` on my workspace."
+            if st.button("🌐 Global Threat Intel Lookup", use_container_width=True):
+                quick_prompt = "Investigate IP 45.33.32.156 using `investigate_attacker_ip_and_threat_intel` and give a clear defensive summary."
 
     for msg in st.session_state.messages:
-        avatar = "🧑‍💻" if msg["role"] == "user" else (LOGO_PATH if os.path.exists(LOGO_PATH) else "✨")
+        avatar = "🧑‍💻" if msg["role"] == "user" else (LOGO_PATH if os.path.exists(LOGO_PATH) else "🛡️")
         with st.chat_message(msg["role"], avatar=avatar):
             st.markdown(msg["content"])
 
@@ -245,23 +343,23 @@ with tab_chat:
     recorded_audio = None
     camera_frame = None
 
-    t1, t2, t3, t4, t5 = st.columns([0.75, 0.75, 1.35, 0.75, 3.4])
+    t1, t2, t3, t4, t5 = st.columns([1.0, 1.0, 1.4, 1.0, 2.6])
     with t1:
-        with st.popover("➕"):
+        with st.popover("➕ File", use_container_width=True):
             uploaded_media = st.file_uploader(
                 "Attach",
                 type=["png", "jpg", "jpeg", "webp", "mp4", "mov", "avi", "mp3", "wav", "py", "js", "html", "json", "txt", "log", "db", "sqlite", "eml"],
                 label_visibility="collapsed"
             )
     with t2:
-        with st.popover("🎙️"):
+        with st.popover("🎙️ Mic", use_container_width=True):
             recorded_audio = st.audio_input("Voice", label_visibility="collapsed")
     with t3:
         if st.button("📞 Live Call", use_container_width=True):
             st.session_state.live_call_active = not st.session_state.live_call_active
             st.rerun()
     with t4:
-        with st.popover("📹"):
+        with st.popover("📹 Cam", use_container_width=True):
             camera_frame = st.camera_input("Camera", label_visibility="collapsed")
     with t5:
         tags = []
@@ -271,7 +369,7 @@ with tab_chat:
         if tags:
             st.caption("Attached: " + " • ".join(tags))
 
-    typed_prompt = st.chat_input("Ask TZCO AI Agent (English default) or issue any local/global command...")
+    typed_prompt = st.chat_input("Type your command or question here (English default)...")
     final_prompt = typed_prompt or quick_prompt
 
     if not final_prompt and (recorded_audio or camera_frame or uploaded_media):
@@ -289,7 +387,7 @@ with tab_chat:
         with st.chat_message("user", avatar="🧑‍💻"):
             st.markdown(user_display)
 
-        assistant_avatar = LOGO_PATH if os.path.exists(LOGO_PATH) else "✨"
+        assistant_avatar = LOGO_PATH if os.path.exists(LOGO_PATH) else "🛡️"
         with st.chat_message("assistant", avatar=assistant_avatar):
             try:
                 contents = [final_prompt]

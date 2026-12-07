@@ -326,7 +326,7 @@ def analyze_email_phishing_headers(raw_headers_or_email: str) -> str:
     dkim = re.findall(r"dkim=(pass|fail|none)", raw_headers_or_email, re.IGNORECASE)
     dmarc = re.findall(r"dmarc=(pass|fail|none)", raw_headers_or_email, re.IGNORECASE)
     ips = sorted(set(re.findall(r"\b(?:\d{1,3}\.){3}\d{1,3}\b", raw_headers_or_email)))
-    urls = sorted(set(re.findall(r"https?://[^\s'"<>]+", raw_headers_or_email)))
+    urls = sorted(set(re.findall(r"https?://[^\s'\"<>]+", raw_headers_or_email)))
 
     report.append(f"- SPF Results: {', '.join(spf) if spf else 'Not found'}")
     report.append(f"- DKIM Results: {', '.join(dkim) if dkim else 'Not found'}")
