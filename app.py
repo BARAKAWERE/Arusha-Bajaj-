@@ -1,55 +1,74 @@
 import os
 import json
 import hashlib
-import datetime
 import streamlit as st
 import streamlit.components.v1 as components
 from google.genai import types
-from agent import stream_agent_response, generate_voice_call_reply_from_audio, SYSTEM_INSTRUCTION
+from memory_rag import TZCOMemoryDB
+from watchdog_daemon import start_background_watchdog, stop_background_watchdog, is_watchdog_active
+from tools_engine import (
+    guard,
+    check_system_health,
+    check_installed_security_tools,
+    create_project_backup,
+    configure_windows_autostart,
+)
+from agent import stream_agent_response, generate_voice_call_reply_from_audio
 
 LOGO_PATH = "tzco_logo.png"
 page_icon = LOGO_PATH if os.path.exists(LOGO_PATH) else "✨"
 
 st.set_page_config(
-    page_title="TZCO AI Agent",
+    page_title="TZCO AI Agent Enterprise",
     page_icon=page_icon,
     layout="centered",
     initial_sidebar_state="collapsed"
 )
 
-MEMORY_FILE = "agent_memory.json"
+db = TZCOMemoryDB()
+# Automatically start 24/7 Real-Time Background Watchdog
+start_background_watchdog(20)
 
-def load_history():
-    if os.path.exists(MEMORY_FILE):
-        try:
-            with open(MEMORY_FILE, "r", encoding="utf-8") as f:
-                return json.load(f)
-        except Exception:
-            return []
-    return []
+# ==========================================
+# USER AUTHENTICATION LOCK SCREEN
+# ==========================================
+if "authenticated" not in st.session_state:
+    st.session_state.authenticated = False
 
-def save_history(messages):
-    try:
-        with open(MEMORY_FILE, "w", encoding="utf-8") as f:
-            json.dump(messages, f, ensure_ascii=False, indent=2)
-    except Exception:
-        pass
+if not st.session_state.authenticated:
+    st.markdown("""
+        <style>
+            .stApp { background: #07080a; color: #E3E3E3; }
+            #MainMenu, footer, header { visibility: hidden; }
+        </style>
+    """, unsafe_allow_html=True)
+    _, lock_col, _ = st.columns([1, 2, 1])
+    with lock_col:
+        st.markdown("<div style='height:4rem;'></div>", unsafe_allow_html=True)
+        if os.path.exists(LOGO_PATH):
+            st.image(LOGO_PATH, width=75)
+        st.markdown("### 🔒 TZCO AI Agent Locked")
+        st.caption("Authorized Personnel Only — Baraka Shadrack Were")
+        pwd = st.text_input("Access Password", type="password", placeholder="Enter password...")
+        if st.button("Unlock Workspace", use_container_width=True, type="primary"):
+            if guard.verify_password(pwd):
+                st.session_state.authenticated = True
+                guard.audit("Baraka", "LOGIN", "TZCO_UI", "SUCCESS")
+                st.rerun()
+            else:
+                guard.audit("Unknown", "LOGIN", "TZCO_UI", "FAILED")
+                st.error("Access Denied.")
+    st.stop()
 
-def export_markdown(messages) -> str:
-    lines = [f"# TZCO AI Agent — Session ({datetime.datetime.now().strftime('%Y-%m-%d %H:%M')})\n"]
-    for m in messages:
-        role_label = "Baraka" if m["role"] == "user" else "TZCO AI Agent"
-        lines.append(f"### {role_label}\n{m['content']}\n\n---\n")
-    return "\n".join(lines)
-
+# ==========================================
+# SESSION STATE INIT
+# ==========================================
 if "messages" not in st.session_state:
-    st.session_state.messages = load_history()
+    st.session_state.messages = db.get_recent_messages(30)
 if "voice_reply" not in st.session_state:
     st.session_state.voice_reply = False
 if "selected_model" not in st.session_state:
     st.session_state.selected_model = "auto"
-if "mode_tab" not in st.session_state:
-    st.session_state.mode_tab = "Chat"
 if "live_call_active" not in st.session_state:
     st.session_state.live_call_active = False
 if "last_audio_hash" not in st.session_state:
@@ -58,7 +77,7 @@ if "call_turn" not in st.session_state:
     st.session_state.call_turn = 0
 
 # ==========================================
-# MINIMALIST DARK GEMINI CSS
+# MINIMALIST GEMINI DARK THEME CSS
 # ==========================================
 st.markdown("""
 <style>
@@ -69,14 +88,11 @@ st.markdown("""
     }
     header[data-testid="stHeader"] { background: transparent; }
     #MainMenu, footer { visibility: hidden; }
-    .block-container { max-width: 760px; padding-top: 2rem; padding-bottom: 6rem; }
+    .block-container { max-width: 820px; padding-top: 1.6rem; padding-bottom: 6rem; }
 
-    .hero-wrap { text-align: center; margin-top: 2.8rem; margin-bottom: 2rem; }
-    .hero-title {
-        font-size: 2.35rem; font-weight: 500; color: #F1F3F4;
-        letter-spacing: -0.5px; margin-top: 0.6rem;
-    }
-    .hero-sub { font-size: 0.92rem; color: #8E9196; margin-top: 0.25rem; }
+    .hero-wrap { text-align: center; margin-top: 1.8rem; margin-bottom: 1.6rem; }
+    .hero-title { font-size: 2.3rem; font-weight: 500; color: #F1F3F4; margin-top: 0.5rem; }
+    .hero-sub { font-size: 0.9rem; color: #8E9196; margin-top: 0.2rem; }
 
     div.stButton > button[kind="secondary"] {
         background-color: transparent !important;
@@ -85,9 +101,8 @@ st.markdown("""
         border-radius: 14px !important;
         text-align: left !important;
         justify-content: flex-start !important;
-        padding: 0.72rem 1.1rem !important;
-        font-size: 0.96rem !important;
-        transition: all 0.2s ease;
+        padding: 0.7rem 1.1rem !important;
+        font-size: 0.95rem !important;
     }
     div.stButton > button[kind="secondary"]:hover {
         background-color: rgba(255,255,255,0.06) !important;
@@ -109,33 +124,15 @@ st.markdown("""
         border: 1px solid #333537 !important;
         border-radius: 50px !important;
         padding: 0.35rem 0.85rem !important;
-        font-size: 0.88rem !important;
     }
 
     .live-call-box {
         background: linear-gradient(180deg, rgba(24,38,68,0.85) 0%, rgba(13,17,23,0.95) 100%);
         border: 1px solid rgba(138, 180, 248, 0.35);
-        border-radius: 26px;
-        padding: 24px 20px;
+        border-radius: 24px;
+        padding: 20px;
         text-align: center;
-        margin: 14px 0;
-        box-shadow: 0 0 35px rgba(66, 133, 244, 0.18);
-    }
-    .pulse-ring {
-        display: inline-block;
-        width: 64px; height: 64px;
-        border-radius: 50%;
-        background: radial-gradient(circle, #4285F4 0%, #1a73e8 70%);
-        box-shadow: 0 0 0 0 rgba(66, 133, 244, 0.7);
-        animation: pulse 1.8s infinite;
-        line-height: 64px;
-        font-size: 1.7rem;
-        margin-bottom: 10px;
-    }
-    @keyframes pulse {
-        0% { box-shadow: 0 0 0 0 rgba(66, 133, 244, 0.7); }
-        70% { box-shadow: 0 0 0 20px rgba(66, 133, 244, 0); }
-        100% { box-shadow: 0 0 0 0 rgba(66, 133, 244, 0); }
+        margin: 12px 0;
     }
 </style>
 """, unsafe_allow_html=True)
@@ -155,198 +152,225 @@ def speak_text_browser(text: str):
 # ==========================================
 # TOP BAR
 # ==========================================
-top_l, top_c, top_r = st.columns([2.2, 2.6, 2.2])
+top_l, top_c, top_r = st.columns([2.6, 2.0, 2.4])
 with top_l:
-    st.markdown("<span style='color:#9AA0A6; font-size:1.05rem;'><b>TZCO</b> <span style='color:#6E7278;'>AI Agent</span></span>", unsafe_allow_html=True)
+    wd_dot = "🟢 24/7 Watchdog" if is_watchdog_active() else "🔴 Watchdog Off"
+    st.markdown(f"<span style='color:#9AA0A6; font-size:1.0rem;'><b>TZCO</b> <span style='color:#6E7278;'>Global</span> • <span style='font-size:0.8rem;'>{wd_dot}</span></span>", unsafe_allow_html=True)
 with top_r:
-    r1, r2 = st.columns(2)
-    if r1.button("📝 New", help="Start a clean session", use_container_width=True):
+    b1, b2, b3 = st.columns(3)
+    if b1.button("📝", help="New Chat Session", use_container_width=True):
+        db.clear_messages()
         st.session_state.messages = []
         st.session_state.live_call_active = False
-        st.session_state.last_audio_hash = ""
-        save_history([])
         st.rerun()
-    with r2.popover("⚙️", use_container_width=True):
+    if b2.button("🔒", help="Lock TZCO Agent", use_container_width=True):
+        st.session_state.authenticated = False
+        st.rerun()
+    with b3.popover("⚙️", use_container_width=True):
         st.session_state.selected_model = st.selectbox("Model", ["auto", "gemini-3.5-flash-lite", "gemini-3.8-flash"])
         st.session_state.voice_reply = st.toggle("🔊 Voice Reply", value=st.session_state.voice_reply)
-        if st.session_state.messages:
-            st.download_button(
-                "📥 Export (.md)",
-                data=export_markdown(st.session_state.messages),
-                file_name=f"tzco_chat_{datetime.datetime.now().strftime('%Y%m%d_%H%M')}.md",
-                mime="text/markdown",
-                use_container_width=True
-            )
+        if st.button("🚀 Enable Windows Auto-Start", use_container_width=True):
+            st.success(configure_windows_autostart(True))
+        if st.button("💾 Backup Workspace (.zip)", use_container_width=True):
+            st.success(create_project_backup("."))
 
 # ==========================================
-# TWO-WAY VOICE CALL SCREEN
+# NAVIGATION TABS
 # ==========================================
-if st.session_state.live_call_active:
-    st.markdown("""
-        <div class="live-call-box">
-            <div class="pulse-ring">🎙️</div>
-            <h3 style="margin:0; color:#F1F3F4;">TZCO Voice Call</h3>
-            <p style="color:#9AA0A6; font-size:0.9rem; margin-top:6px;">
-                Bonyeza alama ya <b>Mic</b> hapo chini, ongea swali au amri yako, kisha bonyeza <b>Stop</b> — TZCO itakujibu kwa sauti mara moja!
-            </p>
-        </div>
-    """, unsafe_allow_html=True)
+tab_chat, tab_sec, tab_net, tab_rag = st.tabs([
+    "💬 AI Agent & Voice",
+    "🛡️ Watchdog & Threat Intel",
+    "📡 System & Toolchain",
+    "📚 Knowledge & Audit Logs"
+])
 
-    call_audio = st.audio_input("Bonyeza Mic kuongea na TZCO", key=f"live_mic_{st.session_state.call_turn}")
-
-    c_end1, c_end2, c_end3 = st.columns([1.5, 2, 1.5])
-    with c_end2:
-        if st.button("🔴 Kata Simu (End Call)", use_container_width=True):
+with tab_chat:
+    if st.session_state.live_call_active:
+        st.markdown("""
+            <div class="live-call-box">
+                <h3 style="margin:0; color:#F1F3F4;">🎙️ TZCO Two-Way Voice Call</h3>
+                <p style="color:#9AA0A6; font-size:0.88rem; margin-top:6px;">
+                    Tap <b>Mic</b> below, speak your question or command, and tap <b>Stop</b> — TZCO will execute and reply out loud.
+                </p>
+            </div>
+        """, unsafe_allow_html=True)
+        call_audio = st.audio_input("Speak to TZCO", key=f"live_mic_{st.session_state.call_turn}")
+        _, c_end, _ = st.columns([1.5, 2, 1.5])
+        if c_end.button("🔴 End Call", use_container_width=True):
             st.session_state.live_call_active = False
             components.html("<script>window.speechSynthesis.cancel();</script>", height=0)
             st.rerun()
 
-    if call_audio is not None:
-        audio_bytes = call_audio.getvalue()
-        current_hash = hashlib.md5(audio_bytes).hexdigest()
-        if current_hash != st.session_state.last_audio_hash:
-            st.session_state.last_audio_hash = current_hash
-            with st.spinner("TZCO inakusikiliza na kutekeleza..."):
-                try:
+        if call_audio is not None:
+            audio_bytes = call_audio.getvalue()
+            h = hashlib.md5(audio_bytes).hexdigest()
+            if h != st.session_state.last_audio_hash:
+                st.session_state.last_audio_hash = h
+                with st.spinner("TZCO is listening and executing..."):
                     user_said, ai_reply = generate_voice_call_reply_from_audio(audio_bytes, st.session_state.messages)
                     if user_said:
                         st.session_state.messages.append({"role": "user", "content": f"📞 {user_said}"})
+                        db.save_message("user", f"📞 {user_said}")
                     st.session_state.messages.append({"role": "assistant", "content": ai_reply})
-                    save_history(st.session_state.messages)
+                    db.save_message("assistant", ai_reply)
                     speak_text_browser(ai_reply)
                     st.session_state.call_turn += 1
                     st.rerun()
-                except Exception as e:
-                    st.error(f"Hitilafu ya sauti: {e}")
 
-# ==========================================
-# CLEAN HOME SCREEN
-# ==========================================
-quick_prompt = None
-if not st.session_state.messages and not st.session_state.live_call_active:
-    st.markdown('<div class="hero-wrap">', unsafe_allow_html=True)
-    if os.path.exists(LOGO_PATH):
-        c_l, c_m, c_r = st.columns([2.6, 1, 2.6])
-        with c_m:
-            st.image(LOGO_PATH, width=72)
-    st.markdown('<div class="hero-title">Let’s jump in, Baraka</div>', unsafe_allow_html=True)
-    st.markdown('<div class="hero-sub">Software Architecture • IT Diagnostics • Cyber Defense</div>', unsafe_allow_html=True)
-    st.markdown('</div>', unsafe_allow_html=True)
+    quick_prompt = None
+    if not st.session_state.messages and not st.session_state.live_call_active:
+        st.markdown('<div class="hero-wrap">', unsafe_allow_html=True)
+        if os.path.exists(LOGO_PATH):
+            _, c_m, _ = st.columns([2.6, 1, 2.6])
+            c_m.image(LOGO_PATH, width=72)
+        st.markdown('<div class="hero-title">Let’s jump in, Baraka</div>', unsafe_allow_html=True)
+        st.markdown('<div class="hero-sub">24/7 Watchdog • Incident Response • Browser Forms • Global Threat Intel • VS Code</div>', unsafe_allow_html=True)
+        st.markdown('</div>', unsafe_allow_html=True)
 
-    _, mid_col, _ = st.columns([0.5, 4, 0.5])
-    with mid_col:
-        if st.button("🛡️   Audit & harden my workspace security", use_container_width=True):
-            quick_prompt = "Run a full multi-system security audit on the current workspace, classify vulnerabilities by severity, and recommend exact fixes."
-        if st.button("💻   Check system health & open network ports", use_container_width=True):
-            quick_prompt = "Check my local system health (CPU, RAM, Disk, OS) and scan open listening ports on localhost."
-        if st.button("🔧   Auto-patch vulnerable code files safely", use_container_width=True):
-            quick_prompt = "Scan the workspace for vulnerable files, explain each weakness, and automatically apply hardened patches with .bak backups."
+        _, mid_col, _ = st.columns([0.4, 4.2, 0.4])
+        with mid_col:
+            if st.button("📝   Fill out an online web form automatically in browser", use_container_width=True):
+                quick_prompt = "Demonstrate `automate_web_form_and_browser` by opening `https://httpbin.org/forms/post`, filling customer name 'Baraka Shadrack Were', telephone '+255757755174', email 'emmanuel@baptasafaris.com', and saving a verification screenshot."
+            if st.button("🛡️   Check 24/7 Real-Time Watchdog & run full security audit", use_container_width=True):
+                quick_prompt = "Check `manage_realtime_watchdog` status and run `audit_full_system_security` on my workspace."
+            if st.button("💻   Open VS Code & write live code on screen", use_container_width=True):
+                quick_prompt = "Open VS Code and write a Python network health & security monitor script in `tzco_net_watch.py` so I can watch you type it."
 
-        st.markdown("<div style='height: 1.2rem;'></div>", unsafe_allow_html=True)
-        m1, m2, m3, m4 = st.columns([1.4, 1.1, 1.1, 1.4])
-        if m2.button("💬 Chat", use_container_width=True):
-            st.session_state.mode_tab = "Chat"
-        if m3.button("⚡ Task", use_container_width=True):
-            st.session_state.mode_tab = "Task"
+    for msg in st.session_state.messages:
+        avatar = "🧑‍💻" if msg["role"] == "user" else (LOGO_PATH if os.path.exists(LOGO_PATH) else "✨")
+        with st.chat_message(msg["role"], avatar=avatar):
+            st.markdown(msg["content"])
 
-# ==========================================
-# CONVERSATION HISTORY
-# ==========================================
-for msg in st.session_state.messages:
-    avatar = "🧑‍💻" if msg["role"] == "user" else (LOGO_PATH if os.path.exists(LOGO_PATH) else "✨")
-    with st.chat_message(msg["role"], avatar=avatar):
-        st.markdown(msg["content"])
+    uploaded_media = None
+    recorded_audio = None
+    camera_frame = None
 
-# ==========================================
-# COMPACT BOTTOM MEDIA TOOLS (+ | MIC | LIVE CALL | CAM)
-# ==========================================
-uploaded_media = None
-recorded_audio = None
-camera_frame = None
+    t1, t2, t3, t4, t5 = st.columns([0.75, 0.75, 1.35, 0.75, 3.4])
+    with t1:
+        with st.popover("➕"):
+            uploaded_media = st.file_uploader(
+                "Attach",
+                type=["png", "jpg", "jpeg", "webp", "mp4", "mov", "avi", "mp3", "wav", "py", "js", "html", "json", "txt", "log", "db", "sqlite", "eml"],
+                label_visibility="collapsed"
+            )
+    with t2:
+        with st.popover("🎙️"):
+            recorded_audio = st.audio_input("Voice", label_visibility="collapsed")
+    with t3:
+        if st.button("📞 Live Call", use_container_width=True):
+            st.session_state.live_call_active = not st.session_state.live_call_active
+            st.rerun()
+    with t4:
+        with st.popover("📹"):
+            camera_frame = st.camera_input("Camera", label_visibility="collapsed")
+    with t5:
+        tags = []
+        if uploaded_media: tags.append(f"📎 `{uploaded_media.name}`")
+        if recorded_audio: tags.append("🎙️ `Voice ready`")
+        if camera_frame: tags.append("📹 `Camera ready`")
+        if tags:
+            st.caption("Attached: " + " • ".join(tags))
 
-tool_c1, tool_c2, tool_c3, tool_c4, tool_c5 = st.columns([0.75, 0.75, 1.35, 0.75, 3.4])
-with tool_c1:
-    with st.popover("➕", help="Attach file, code, image, or video"):
-        uploaded_media = st.file_uploader(
-            "Attach",
-            type=["png", "jpg", "jpeg", "webp", "mp4", "mov", "avi", "mp3", "wav", "py", "js", "html", "json", "txt", "log", "db", "sqlite"],
-            label_visibility="collapsed"
-        )
-with tool_c2:
-    with st.popover("🎙️", help="Record voice note"):
-        recorded_audio = st.audio_input("Voice", label_visibility="collapsed")
-with tool_c3:
-    if st.button("📞 Live Call", help="Ongea na TZCO kwa sauti", use_container_width=True):
-        st.session_state.live_call_active = not st.session_state.live_call_active
-        st.rerun()
-with tool_c4:
-    with st.popover("📹", help="Capture camera snapshot"):
-        camera_frame = st.camera_input("Camera", label_visibility="collapsed")
-with tool_c5:
-    tags = []
-    if uploaded_media: tags.append(f"📎 `{uploaded_media.name}`")
-    if recorded_audio: tags.append("🎙️ `Voice ready`")
-    if camera_frame: tags.append("📹 `Camera ready`")
-    if tags:
-        st.caption("Attached: " + " • ".join(tags))
+    typed_prompt = st.chat_input("Ask TZCO AI Agent (English default) or issue any local/global command...")
+    final_prompt = typed_prompt or quick_prompt
 
-placeholder_text = "Ask TZCO AI Agent..." if st.session_state.mode_tab == "Chat" else "Give TZCO an autonomous task to execute..."
-typed_prompt = st.chat_input(placeholder_text)
-final_prompt = typed_prompt or quick_prompt
+    if not final_prompt and (recorded_audio or camera_frame or uploaded_media):
+        if st.button("🚀 Send Attachment", type="primary"):
+            final_prompt = "Analyze the attached media or file thoroughly."
 
-if not final_prompt and (recorded_audio or camera_frame or uploaded_media):
-    if st.button("🚀 Send Attachment", type="primary"):
-        final_prompt = "Analyze the attached media or file and respond thoroughly."
+    if final_prompt:
+        user_display = final_prompt
+        if uploaded_media: user_display += f"\n\n*(📎 {uploaded_media.name})*"
+        if recorded_audio: user_display += "\n\n*(🎙️ Voice Note)*"
+        if camera_frame: user_display += "\n\n*(📹 Camera Snapshot)*"
 
-if final_prompt:
-    user_display_text = final_prompt
-    if uploaded_media: user_display_text += f"\n\n*(📎 {uploaded_media.name})*"
-    if recorded_audio: user_display_text += "\n\n*(🎙️ Voice Note)*"
-    if camera_frame: user_display_text += "\n\n*(📹 Camera Snapshot)*"
+        st.session_state.messages.append({"role": "user", "content": user_display})
+        db.save_message("user", user_display)
+        with st.chat_message("user", avatar="🧑‍💻"):
+            st.markdown(user_display)
 
-    st.session_state.messages.append({"role": "user", "content": user_display_text})
-    with st.chat_message("user", avatar="🧑‍💻"):
-        st.markdown(user_display_text)
+        assistant_avatar = LOGO_PATH if os.path.exists(LOGO_PATH) else "✨"
+        with st.chat_message("assistant", avatar=assistant_avatar):
+            try:
+                contents = [final_prompt]
+                if uploaded_media is not None:
+                    fbytes = uploaded_media.getvalue()
+                    mime = uploaded_media.type or "application/octet-stream"
+                    if mime.startswith(("image/", "video/", "audio/", "application/pdf")):
+                        contents.append(types.Part.from_bytes(data=fbytes, mime_type=mime))
+                    else:
+                        contents.append(f"\n--- FILE ({uploaded_media.name}) ---\n{fbytes.decode('utf-8', errors='ignore')}")
+                if recorded_audio is not None:
+                    contents.append(types.Part.from_bytes(data=recorded_audio.getvalue(), mime_type="audio/wav"))
+                if camera_frame is not None:
+                    contents.append(types.Part.from_bytes(data=camera_frame.getvalue(), mime_type="image/jpeg"))
 
-    assistant_avatar = LOGO_PATH if os.path.exists(LOGO_PATH) else "✨"
-    with st.chat_message("assistant", avatar=assistant_avatar):
-        try:
-            contents = [final_prompt]
-            if uploaded_media is not None:
-                file_bytes = uploaded_media.getvalue()
-                mime = uploaded_media.type or "application/octet-stream"
-                if mime.startswith(("image/", "video/", "audio/", "application/pdf")):
-                    contents.append(types.Part.from_bytes(data=file_bytes, mime_type=mime))
-                else:
-                    contents.append(f"\n--- FILE ({uploaded_media.name}) ---\n{file_bytes.decode('utf-8', errors='ignore')}")
-            if recorded_audio is not None:
-                contents.append(types.Part.from_bytes(data=recorded_audio.getvalue(), mime_type="audio/wav"))
-            if camera_frame is not None:
-                contents.append(types.Part.from_bytes(data=camera_frame.getvalue(), mime_type="image/jpeg"))
+                if len(st.session_state.messages) > 1:
+                    recent = st.session_state.messages[-7:-1]
+                    hist_ctx = "Recent history:\n" + "\n".join([f"{m['role'].upper()}: {m['content']}" for m in recent]) + "\n\nCurrent Request:\n"
+                    contents[0] = hist_ctx + final_prompt
 
-            if len(st.session_state.messages) > 1:
-                recent = st.session_state.messages[-7:-1]
-                history_context = "Recent history:\n" + "\n".join([f"{m['role'].upper()}: {m['content']}" for m in recent]) + "\n\nCurrent Request:\n"
-                contents[0] = history_context + final_prompt
-
-            with st.spinner("Thinking..."):
-                reply_text = st.write_stream(
-                    stream_agent_response(
-                        model_choice=st.session_state.selected_model,
-                        contents=contents,
-                        system_instruction=SYSTEM_INSTRUCTION,
+                with st.spinner("TZCO Planner & Tools executing..."):
+                    reply_text = st.write_stream(
+                        stream_agent_response(st.session_state.selected_model, contents)
                     )
-                )
+                if not reply_text:
+                    reply_text = "Task completed."
+                    st.markdown(reply_text)
 
-            if not reply_text:
-                reply_text = "Done."
-                st.markdown(reply_text)
+                st.session_state.messages.append({"role": "assistant", "content": reply_text})
+                db.save_message("assistant", reply_text)
 
-            st.session_state.messages.append({"role": "assistant", "content": reply_text})
-            save_history(st.session_state.messages)
+                if st.session_state.voice_reply:
+                    speak_text_browser(reply_text)
+            except Exception as e:
+                st.error(f"Error: {e}")
 
-            if st.session_state.voice_reply:
-                speak_text_browser(reply_text)
+with tab_sec:
+    st.subheader("🚨 24/7 Real-Time Watchdog Alerts")
+    c_w1, c_w2 = st.columns(2)
+    if c_w1.button("▶️ Start 24/7 Watchdog", use_container_width=True):
+        st.success(start_background_watchdog(20))
+    if c_w2.button("⏹️ Stop Watchdog", use_container_width=True):
+        st.warning(stop_background_watchdog())
 
-        except Exception as e:
-            st.error(f"Error: {e}")
+    alerts = db.get_watchdog_alerts(15)
+    if not alerts:
+        st.info("No real-time anomalies detected by the 24/7 Watchdog.")
+    else:
+        for aid, ts, sev, cat, msg, res in alerts:
+            st.markdown(f"**🔴 [{sev}] {cat}** (`{ts[:19]}`) — {msg}")
+
+    st.divider()
+    st.subheader("🛡️ Vulnerability, Threat Intel & Scan History")
+    scans = db.get_scan_history(20)
+    if not scans:
+        st.info("No security scans recorded yet.")
+    else:
+        for sid, ts, stype, target, sev, summary in scans:
+            badge = "🔴" if sev in ("CRITICAL", "HIGH") else ("🟡" if sev == "MEDIUM" else "🟢")
+            st.markdown(f"**{badge} [{sev}] {stype}** — `{target}` ({ts[:16]})\n> {summary}")
+
+with tab_net:
+    st.subheader("📡 Local System & Security Toolchain")
+    if st.button("🔄 Refresh Live Diagnostics"):
+        st.code(check_system_health())
+        st.code(check_installed_security_tools())
+    else:
+        st.code(check_system_health())
+
+with tab_rag:
+    st.subheader("📚 Add Custom Knowledge to RAG Memory")
+    with st.form("rag_form"):
+        k_title = st.text_input("Topic / Framework Title")
+        k_body = st.text_area("Security Rules, Notes, or Documentation")
+        if st.form_submit_button("Save to Knowledge Base"):
+            if k_title and k_body:
+                db.add_knowledge(k_title, k_body)
+                st.success(f"Saved '{k_title}' into TZCO RAG Knowledge Base.")
+
+    st.divider()
+    st.subheader("📜 Security Guard Audit Logs")
+    logs = db.get_audit_logs(30)
+    for ts, actor, action, target, status, details in logs:
+        st.caption(f"`{ts[:19]}` | **{actor}** -> `{action}` on `{target}` | **{status}** {details}")
